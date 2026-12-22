@@ -1,7 +1,7 @@
 # Arduino UNO Game Engine
-Manic Miner, Scramble and Space Invaders on the Arduino UNO with composite output
+Manic Miner, Scramble, Space Invaders, Pacman Championship Edition and Jet Set Willy on the Arduino UNO with composite output
 
-This is a project to demonstrate the use of my game engine, with a port of Manic Miner, originally for the ZX Spectrum, by Matthew Smith, and the original Scramble and Space Invaders arcade machine, it also now has the console game Pacman Championship Edition. Please note that this is for the original Arduino UNO with the ATMega328P microcontroller - it will not work on any other versions of the Arduino. Also, some of the cheaper "Arduino compatible" boards use resonators instead of crystals for their clock. These are nowhere near accurate enough to generate the video signal. I have tried several and it caused extreme jitter in the image. If you can, use an official Arduino, or at least a board with a proper 16Mhz crystal!!
+This is a project to demonstrate the use of my game engine, with a port of Manic Miner, originally for the ZX Spectrum, by Matthew Smith, and the original Scramble and Space Invaders arcade machine, it also now has the console game Pacman Championship Edition and Jet Set Willy! Please note that this is for the original Arduino UNO with the ATMega328P microcontroller - it will not work on any other versions of the Arduino. Also, some of the cheaper "Arduino compatible" boards use resonators instead of crystals for their clock. These are nowhere near accurate enough to generate the video signal. I have tried several and it caused extreme jitter in the image. If you can, use an official Arduino, or at least a board with a proper 16Mhz crystal!!
 
 
 ## Engine Features:
@@ -57,6 +57,16 @@ This is a project to demonstrate the use of my game engine, with a port of Manic
 + [WebASM demo available! ](https://www.smashcat.org/pacman-ce/)
 
 
+## Jet Set Willy Features
+
++ All mechanics from original game
++ Sprites and maps from original game
++ In-game menu to pause, save and reload, or exit
++ Scrolling transition between rooms (not adhering to the original - I just thought it would be cool :) )
++ Highly customised engine for this game, to implement rope swing
++ Engine is capable of running fan-made mods, but importer needs work as some hard-coding to make it fit (0 bytes spare!)
++ [WebASM demo available! ](https://www.smashcat.org/jet-set-willy/)
+
 
 ## YouTube:
  
@@ -97,6 +107,9 @@ This is a project to demonstrate the use of my game engine, with a port of Manic
 
 ![Render](./images/16.png?raw=true)
 
+![Render](./images/17.png?raw=true)
+
+![Render](./images/18.jpg?raw=true)
 
 ### TFT TV screen:
 
