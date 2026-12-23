@@ -74,7 +74,7 @@ This is a project to demonstrate the use of my game engine, with a port of Manic
 [![Scramble on Arduino UNO](https://img.youtube.com/vi/EYmaM6yEfL8/0.jpg)](https://www.youtube.com/watch?v=EYmaM6yEfL8)
 [![Space Invaders on Arduino UNO](https://img.youtube.com/vi/bSSh6-Lymfg/0.jpg)](https://www.youtube.com/watch?v=bSSh6-Lymfg)
 [![Pacman Championship Edition on Arduino UNO](https://img.youtube.com/vi/qakuvavLC40/0.jpg)](https://www.youtube.com/watch?v=qakuvavLC40)
-[![Jet Set Willy on Arduino UNO](https://img.youtube.com/vi/VKIdi0YMrko/0.jpg)](https://www.youtube.com/watch?v=VKIdi0YMrko)
+[![Jet Set Willy on Arduino UNO](https://img.youtube.com/vi/Zu7a4QjO3Xw/0.jpg)](https://youtu.be/Zu7a4QjO3Xw)
 
 ## Screen-shots:
 
