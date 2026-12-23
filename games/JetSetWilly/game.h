@@ -557,11 +557,10 @@ bool onConveyor(uint8_t x, uint8_t feetY) {
 }
 
 int16_t rampTop(uint8_t centerX) {
-    if (!ramp.length) return -1;
-    int16_t offset = int16_t(centerX) - ramp.x * 8;
-    if (ramp.direction < 0) offset = 7 - offset;
-    if (offset < 0 || offset >= ramp.length * 8) return -1;
-    return (ramp.y - (offset >> 3)) * 8;
+    int8_t step = int8_t(centerX >> 3) - ramp.x;
+    if (ramp.direction < 0) step = -step;
+    if (uint8_t(step) >= ramp.length) return -1;
+    return uint8_t((ramp.y - step) * 8);
 }
 
 uint8_t rampFootX(uint8_t x) {
@@ -574,14 +573,13 @@ uint8_t rampFootX(uint8_t x) {
 
 bool rampSupport(uint8_t x, uint8_t feetY);
 
+uint8_t slopeOffset(uint8_t x) {
+    const uint8_t phase = x & 6;
+    return ramp.direction > 0 ? 6 - phase : phase;
+}
+
 uint8_t drawnPlayerY() {
-    if ((rampMode != onSlope && rampMode != offsetLanding) ||
-        jumpPhase != noJump) return playerY;
-    const uint8_t feetY = playerY + 16;
-    if (rampTop(rampFootX(playerX)) != feetY &&
-        !(rampMode == onSlope && rampSupport(playerX, feetY))) return playerY;
-    const uint8_t phase = playerX & 6;
-    return playerY + (ramp.direction > 0 ? 6 - phase : phase);
+    return rampMode == onSlope ? playerY + slopeOffset(playerX) : playerY;
 }
 
 bool solidFootRow(uint8_t x, uint8_t y) {
@@ -600,17 +598,16 @@ bool flatSupport(uint8_t x, uint8_t feetY) {
 }
 
 bool rampSupport(uint8_t x, uint8_t feetY) {
-    if (feetY & 7) return false;
     const int8_t step = int8_t(ramp.y) - int8_t(feetY >> 3);
-    if (step < 0 || step >= ramp.length) return false;
-    const uint8_t tileX = (ramp.x + ramp.direction * step) * 8;
-    const uint8_t baseX = playerTileX(x);
-    return tileX == baseX || tileX == baseX + 8;
+    if (uint8_t(step) >= ramp.length) return false;
+    const uint8_t column = ramp.x + ramp.direction * step;
+    return uint8_t(column - (x >> 3)) <= 1;
 }
 
 bool supported() {
     const uint8_t feetY = playerY + 16;
-    return flatSupport(playerX, feetY) || rampSupport(playerX, feetY);
+    return flatSupport(playerX, feetY) ||
+           ((rampMode == throughRamp || !(feetY & 7)) && rampSupport(playerX, feetY));
 }
 
 bool moveHorizontal(int8_t direction, bool followSlope) {
@@ -631,22 +628,23 @@ bool moveHorizontal(int8_t direction, bool followSlope) {
     }
     uint8_t nextY = playerY;
     const uint8_t feetY = playerY + 16;
-    const bool ridingRamp = rampMode == onSlope || rampMode == offsetLanding;
-    const bool flatAhead = followSlope && !ridingRamp && flatSupport(nextX, feetY);
-    const int16_t nextRamp = followSlope ? rampTop(rampFootX(nextX)) : -1;
     // An uphill step from an offset landing keeps the current foot row
-    // while any part of the player's footprint is still over that ramp tile.
-    const bool walkThrough = followSlope && direction == ramp.direction &&
-                             (rampMode == offsetLanding || rampMode == throughRamp);
+    // until both feet clear that ramp tile or meet the slope at the same height.
+    const bool walkThrough = rampMode >= offsetLanding;
+    const bool ridingRamp = rampMode == onSlope;
+    const bool flatAhead = followSlope && rampMode == offRamp && flatSupport(nextX, feetY);
+    const int16_t nextRamp = followSlope ? rampTop(rampFootX(nextX)) : -1;
     if (followSlope && !walkThrough) {
         if (playerY == 0 && nextRamp == 8 && rampMode == onSlope) return takeExit(2, nextX);
         const int16_t rise = nextRamp - (playerY + 16);
         if (nextRamp >= 16 && rise >= -8 && rise <= 8 && (rise < 0 || !flatAhead) &&
             (direction == ramp.direction || rise >= 0)) {
             nextY = nextRamp - 16;
-        } else if (nextRamp < 0 && rampMode != offRamp && direction == -ramp.direction &&
-                   !flatSupport(nextX, feetY) &&
-                   flatSupport(nextX, playerY + 24)) {
+        } else if (nextRamp < 0 && ridingRamp && direction == -ramp.direction &&
+                   (feetY == maxY + 8 ||
+                    (!flatSupport(nextX, feetY) && flatSupport(nextX, feetY + 8)))) {
+            // The last ramp tile can pierce the bottom floor. Walk below
+            // that row so a neighbouring floor tile cannot catch Willy.
             nextY += 8;
         }
     }
@@ -672,7 +670,11 @@ bool moveHorizontal(int8_t direction, bool followSlope) {
         // tile, even though the leading foot has reached the platform.
         if (!(ridingRamp && direction == ramp.direction && nextRamp < 0 &&
               flatSupport(playerX, playerY + 16))) {
-            rampMode = walkThrough ? throughRamp : onSlope;
+            rampMode = onSlope;
+            if (walkThrough) {
+                if ((playerY & 7) == slopeOffset(nextX)) playerY &= 0xf8;
+                else rampMode = throughRamp;
+            }
         }
     }
     return false;
@@ -680,14 +682,12 @@ bool moveHorizontal(int8_t direction, bool followSlope) {
 
 bool landOnSupport() {
     const uint8_t feetY = playerY + 16;
-    const bool rampBeneath = rampSupport(playerX, feetY);
+    const bool rampBeneath = (!airDirection || jumpPhase == noJump) &&
+                             !(feetY & 7) && rampSupport(playerX, feetY);
     const bool flatBeneath = flatSupport(playerX, feetY);
     if (!rampBeneath && !flatBeneath) return false;
     fallStatus = !JSW_TEST_INVULNERABLE && fallStatus >= fatalFall ? fatalLanding : 0;
-    rampMode = offRamp;
-    if (rampBeneath && !flatBeneath) {
-        rampMode = (airDirection && (playerX & 7)) ? offsetLanding : onSlope;
-    }
+    rampMode = rampBeneath && !flatBeneath ? onSlope : offRamp;
     jumpPhase = noJump;
     walkingAgainstBelt = airDirection && airDirection == -conveyor.direction &&
                          onConveyor(playerX, feetY);
@@ -832,6 +832,22 @@ void movePlayer(int8_t horizontal, bool jump) {
     ++jumpPhase;
     if (moveVertical(speed) || jumpPhase == noJump) return;
     if (!walkedIntoJump) moveHorizontal(airDirection, false);
+    // Judge the ramp at the final position of this jump tick. At exact
+    // contact, the draw offset replaces the fractional Y without moving Willy.
+    if (speed >= 0 && airDirection && rampSupport(playerX, playerY + 16)) {
+        const uint8_t offset = playerY & 7;
+        const uint8_t diagonal = slopeOffset(playerX);
+        if (offset >= diagonal) {
+            rampMode = throughRamp;
+            if (offset == diagonal) {
+                playerY &= 0xf8;
+                rampMode = onSlope;
+            }
+            airDirection = 0;
+            jumpPhase = noJump;
+            return;
+        }
+    }
     if (jumpPhase == 18) {
         jumpPhase = noJump;
         fallStatus = jumpFall;
