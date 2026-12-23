@@ -62,6 +62,7 @@ struct SurfaceFeature {
 
 roomRecords::RoomView activeRoom;
 SurfaceFeature conveyor, ramp;
+enum : uint8_t { floorSlot = 1, wallSlot, hazardSlot, pickupSlot, beltSlot, rampSlot };
 uint8_t picked[itemCapacity ? (itemCapacity + 7) / 8 : 1];
 uint8_t roomId, playerX, playerY, itemTotal, gameTick, effectTicks;
 uint8_t roomEntryX, roomEntryY;
@@ -83,7 +84,7 @@ constexpr uint8_t deadlineHour = 12;
 constexpr uint8_t bootStartY = (roomTop + 2) * 8;
 constexpr uint8_t bootRestY = 15 * 8;
 constexpr uint8_t bootX = 15 * 8;
-constexpr uint8_t bootSlot = 3;
+uint8_t gameOverBootY;
 constexpr uint8_t bedEndX = 6 * 8;
 constexpr uint8_t bedStandingY = 11 * 8;
 constexpr uint8_t toiletX = 28 * 8;
@@ -127,19 +128,27 @@ uint8_t nextRoomPickup(uint8_t &id, uint16_t &cell) {
     return itemCapacity;
 }
 
-inline uint8_t roomBackground(uint8_t id) {
+void copyRoomPattern(uint8_t slot, uint8_t bank, uint8_t pattern) {
+    const uint8_t *source = (bank ? roomPatterns1 : roomPatterns0) + uint16_t(pattern) * 8;
+    for (uint8_t row = 0; row < 8; ++row) ramTiles[row][slot] = pgm_read_byte(source++);
+}
+
+void loadTerrainPatterns(uint8_t id, const roomRecords::RoomView &view, uint8_t base) {
 #ifdef JSW_ROOM_BACKGROUNDS
-    return pgm_read_byte(modBackgrounds + id);
+    const uint8_t background = pgm_read_byte(modBackgrounds + id);
 #else
-    (void)id;
-    return 0;
+    const uint8_t background = 0;
 #endif
+    copyRoomPattern(base, view.tileBank, background);
+    for (uint8_t kind = 0; kind < 3; ++kind) {
+        copyRoomPattern(base + 1 + kind, view.tileBank, pgm_read_byte(view.tiles + kind));
+    }
 }
 
 void drawRoomPickups() {
-    const uint8_t tile = pgm_read_byte(activeRoom.tiles + 3);
+    const uint8_t tile = pickupSlot;
 #ifdef JSW_MOD_DATA
-    const uint8_t background = roomBackground(roomId);
+    const uint8_t background = 0;
 #endif
     uint8_t next = 0;
     uint16_t cell;
@@ -166,31 +175,24 @@ SurfaceFeature readSurface(uint8_t feature, const uint8_t *&data, const uint8_t 
     const bool isRamp = feature == 1;
     const uint8_t available = isRamp && direction < 0 ? x + 1 : 32 - x;
     if (!length || length > available || (isRamp && length > y + 1)) return {};
-    return {x, y, length, surface.tile, direction};
+    copyRoomPattern(isRamp ? rampSlot : beltSlot, activeRoom.tileBank, surface.tile);
+    return {x, y, length, uint8_t(isRamp ? rampSlot : beltSlot), direction};
 }
 
-void drawConveyor(uint8_t phase) {
-    if (conveyor.direction < 0) phase = 0 - phase;
-    phase &= 3;
-    for (uint8_t i = 0; i < conveyor.length; ++i) {
-        roomTiles()[uint16_t(conveyor.y) * 32 + conveyor.x + i] = conveyor.slot + phase;
-    }
+void rotateConveyor() {
+    if (!conveyor.length) return;
+    const uint8_t shift = conveyor.direction > 0 ? 2 : 6;
+    ramTiles[0][beltSlot] = rotateByte(ramTiles[0][beltSlot], shift);
+    ramTiles[2][beltSlot] = rotateByte(ramTiles[2][beltSlot], 8 - shift);
 }
 
-void drawHazards(bool inverted) {
+void drawHazards(bool) {
     if (!activeRoom.flashingHazards()) return;
-    const uint8_t normal = pgm_read_byte(activeRoom.tiles + 2);
-    const uint8_t alternate = normal + 1;
-    const uint8_t from = inverted ? normal : alternate;
-    const uint8_t to = inverted ? alternate : normal;
-    uint8_t *tile = roomTiles();
-    for (uint16_t remaining = 32 * roomHeight; remaining; --remaining, ++tile) {
-        if (*tile == from) *tile = to;
-    }
+    for (uint8_t row = 0; row < 8; ++row) ramTiles[row][hazardSlot] ^= 255;
 }
 
 void animateRoomTiles() {
-    if (!(gameTick & 1)) drawConveyor(gameTick >> 1);
+    if (!(gameTick & 1)) rotateConveyor();
     if (++hazardClock == hazardToggleFrames) {
         drawHazards(true);
     } else if (hazardClock == 2 * hazardToggleFrames) {
@@ -207,7 +209,9 @@ void drawSurfaces() {
     const uint8_t *data = activeRoom.surfaceData();
     conveyor = readSurface(0, data, conveyorLengths, sizeof(conveyorLengths));
     ramp = readSurface(1, data, rampLengths, sizeof(rampLengths));
-    drawConveyor(gameTick >> 1);
+    for (uint8_t i = 0; i < conveyor.length; ++i) {
+        roomTiles()[uint16_t(conveyor.y) * 32 + conveyor.x + i] = beltSlot;
+    }
     for (uint8_t i = 0; i < ramp.length; ++i) {
         roomTiles()[uint16_t(ramp.y - i) * 32 + ramp.x + ramp.direction * i] = ramp.slot;
     }
@@ -310,7 +314,7 @@ __attribute__((noinline)) bool loadRoomTerrain(uint8_t id, uint8_t *destination,
 #endif
     return roomRecords::loadRoom(roomRecordBytes, sizeof(roomRecordBytes),
                                  roomRecordLengths.lengths, nullptr, id, destination,
-                                 32, roomHeight, roomBackground(id), &view, slice);
+                                 32, roomHeight, slice == roomRecords::detail::wholeLayout ? 0 : 8, &view, slice);
 }
 #endif
 
@@ -323,6 +327,9 @@ bool enterRoom(uint8_t id, uint8_t x, uint8_t y) {
 #endif
         return false;
     }
+    gameOverTilesOnly = false;
+    loadTerrainPatterns(id, activeRoom, 0);
+    copyRoomPattern(pickupSlot, activeRoom.tileBank, pgm_read_byte(activeRoom.tiles + 3));
     roomId = id;
     selectTileBank(activeRoom.tileBank);
     drawRoomTitle();
@@ -361,19 +368,11 @@ void slideRoom(uint8_t direction, uint8_t target) {
     resetSprites();
     processFrame();
     roomRecords::RoomView incoming;
-    for (uint8_t step = 0; step < 2 * steps; ++step) {
+    for (uint8_t step = 0; step < steps; ++step) {
         memmove(shiftTo, shiftFrom, 512 - delta);
-        if (step < steps) {
-            if (vertical) memset(edge, 0, 32);
-            else {
-                for (uint8_t *cell = edge; cell < map + 512; cell += 32) *cell = 0;
-            }
-        } else {
-            const uint8_t slice = (positive ? 2 * steps - 1 - step : step - steps) + (vertical ? 32 : 0);
-            if (!loadRoomTerrain(target, edge, slice, incoming)) return;
-            // The previous frame showed a blank playfield before this bank is selected.
-            selectTileBank(incoming.tileBank);
-        }
+        const uint8_t slice = (positive ? steps - 1 - step : step) + (vertical ? 32 : 0);
+        if (!loadRoomTerrain(target, edge, slice, incoming)) return;
+        if (!step) loadTerrainPatterns(target, incoming, 8);
         updateGameMusic(startingLives - lives);
         waitFrame();
     }
@@ -476,30 +475,38 @@ void showTitle() {
 #ifdef JSW_MOD_DATA
 void placeActors(bool advance);
 
+void drawGameOverPair(uint8_t y, uint8_t tile) {
+    uint8_t *line = screenRam + uint16_t(y >> 3) * BYTES_PER_BUFFER_LINE + (bootX >> 3);
+    line[0] = tile;
+    line[1] = tile + 1;
+}
+
 void positionGameOverBoot(uint8_t y) {
-    const uint8_t legY = y - 16;
-    uint8_t *legTile = screenRam + uint16_t(legY >> 3) * BYTES_PER_BUFFER_LINE + (bootX >> 3);
-    legTile[0] = uiBootLeg;
-    legTile[1] = uiBootLeg + 1;
-    setSpritePos(2, bootX, legY);
-    setSpritePos(bootSlot, bootX, y);
+    drawGameOverPair(y - 16, 17);
+    drawGameOverPair(y - 8, 17);
+    drawGameOverPair(y, 19);
+    drawGameOverPair(y + 8, 21);
+    gameOverBootY = y;
 }
 
 void drawGameOverWords(bool showGame, bool showOver) {
-    uint8_t *message = screenRam + (roomTop + 7) * BYTES_PER_BUFFER_LINE;
-    drawPackedText(message + 10, showGame ? uiTextGame : uiTextBlankWord);
-    drawPackedText(message + 18, showOver ? uiTextOver : uiTextBlankWord);
+    uint8_t *message = screenRam + (roomTop + 7) * BYTES_PER_BUFFER_LINE + 10;
+    for (uint8_t column = 0; column < 4; ++column) {
+        message[column] = showGame ? 1 + 2 * column : 0;
+        message[column + 32] = showGame ? 2 + 2 * column : 0;
+        message[column + 8] = showOver ? 9 + 2 * column : 0;
+        message[column + 40] = showOver ? 10 + 2 * column : 0;
+    }
 }
 
 void showGameOver() {
-    selectTileBank(0);
+    gameOverTilesOnly = true;
+    resetSprites();
     drawGameOverWords(true, false);
-    setSpriteDef(0, modBootGraphic + 1, noMask);
-    setSpritePos(0, bootX, bootRestY + 16);
-    setSpriteDef(1, 0, noMask);
-    setSpritePos(1, bootX, bootRestY);
-    setSpriteDef(2, modBootGraphic + 2, noMask);
-    setSpriteDef(bootSlot, modBootGraphic, modBootGraphic + 3);
+    drawGameOverPair(bootRestY + 16, 23);
+    drawGameOverPair(bootRestY + 24, 25);
+    drawGameOverPair(bootRestY, 27);
+    drawGameOverPair(bootRestY + 8, 29);
     positionGameOverBoot(bootStartY);
     gameTick = 0;
     setPWMChannelFreq(0, 0);
@@ -535,7 +542,7 @@ uint8_t tileAt(uint8_t x, uint8_t y) {
 }
 
 bool wallColumn(uint8_t x, uint8_t y) {
-    const uint8_t wall = pgm_read_byte(activeRoom.tiles + 1);
+    const uint8_t wall = wallSlot;
     return wall && (tileAt(x, y) == wall || tileAt(x, y + 7) == wall ||
                     tileAt(x, y + 8) == wall || tileAt(x, y + 15) == wall);
 }
@@ -585,8 +592,8 @@ uint8_t drawnPlayerY() {
 bool solidFootRow(uint8_t x, uint8_t y) {
     if (y >= 128) return false;
     if (onConveyor(x, y & 0xf8)) return true;
-    const uint8_t floor = pgm_read_byte(activeRoom.tiles);
-    const uint8_t wall = pgm_read_byte(activeRoom.tiles + 1);
+    const uint8_t floor = floorSlot;
+    const uint8_t wall = wallSlot;
     const uint8_t left = tileAt(playerTileX(x), y);
     const uint8_t right = tileAt(playerTileX(x) + 8, y);
     return (left && (left == floor || left == wall)) ||
@@ -648,7 +655,7 @@ bool moveHorizontal(int8_t direction, bool followSlope) {
             nextY += 8;
         }
     }
-    const uint8_t wall = pgm_read_byte(activeRoom.tiles + 1);
+    const uint8_t wall = wallSlot;
 #ifdef JSW_MOD_DATA
     const uint8_t lead = playerTileX(nextX) + (direction > 0 ? 8 : 0);
 #else
@@ -672,8 +679,14 @@ bool moveHorizontal(int8_t direction, bool followSlope) {
               flatSupport(playerX, playerY + 16))) {
             rampMode = onSlope;
             if (walkThrough) {
-                if ((playerY & 7) == slopeOffset(nextX)) playerY &= 0xf8;
-                else rampMode = throughRamp;
+                // A trailing foot can keep Willy supported, but cannot put
+                // him back on the diagonal after his leading foot clears it.
+                const uint8_t alignedFeetY = feetY & 0xf8;
+                if (nextRamp == alignedFeetY && (feetY & 7) == slopeOffset(nextX)) {
+                    playerY = alignedFeetY - 16;
+                } else {
+                    rampMode = throughRamp;
+                }
             }
         }
     }
@@ -738,7 +751,7 @@ bool moveVertical(int8_t speed) {
         }
         if (direction > 0) {
             if (landOnSupport()) return false;
-        } else if (rowHasTile(playerX, next, pgm_read_byte(activeRoom.tiles + 1))) {
+        } else if (rowHasTile(playerX, next, wallSlot)) {
 #ifdef JSW_MOD_DATA
             // A diagonal jump can still clear the obstruction sideways.
             if (airDirection) break;
@@ -771,7 +784,7 @@ void fallStep() {
 }
 
 bool jumpHeadroom() {
-    return playerY == 0 || !rowHasTile(playerX, playerY - 1, pgm_read_byte(activeRoom.tiles + 1));
+    return playerY == 0 || !rowHasTile(playerX, playerY - 1, wallSlot);
 }
 
 void movePlayer(int8_t horizontal, bool jump) {
@@ -960,16 +973,16 @@ void advanceArrows() {
 bool touchesHazard(uint8_t x, uint8_t y) {
     const uint8_t column = x >> 3;
     const uint8_t graphic = playerGraphic(x);
-    const uint8_t hazard = pgm_read_byte(activeRoom.tiles + 2);
+    const uint8_t hazard = hazardSlot;
     if (!hazard) return false;
     // Flash is cosmetic. Keep the same opaque collision mask in both phases.
-    const uint8_t visibleHazard = hazard + (activeRoom.flashingHazards() && hazardClock >= hazardToggleFrames);
+    const uint8_t visibleHazard = hazard;
     if (y < maxY && !(y & 7) && rowHasTile(x, y + 16, visibleHazard)) return true;
     for (uint8_t row = 0; row < 16; ++row) {
         const uint8_t py = y + row;
         const uint8_t *tiles = roomTiles() + uint16_t(py >> 3) * 32 + column;
         if (tiles[0] != visibleHazard && tiles[1] != visibleHazard) continue;
-        const uint8_t mask = pgm_read_byte(currentTileData + uint16_t(py & 7) * 256 + hazard);
+        const uint8_t mask = ramTiles[py & 7][hazard];
         const uint16_t hazardRow = (tiles[0] == visibleHazard ? uint16_t(mask) << 8 : 0) |
                                    (tiles[1] == visibleHazard ? mask : 0);
         if (spriteRow(graphic, row) & hazardRow) return true;
@@ -986,7 +999,7 @@ void collectItems() {
             playerY + 16 <= y || y + 8 <= playerY) continue;
         picked[id >> 3] |= 1 << (id & 7);
 #ifdef JSW_MOD_DATA
-        roomTiles()[cell] = roomBackground(roomId);
+        roomTiles()[cell] = 0;
 #else
         roomTiles()[cell] = 0;
 #endif
@@ -1193,18 +1206,18 @@ void updateGame() {
         return;
     }
     if (!lives) {
-        const uint8_t y = spriteData[bootSlot].y;
+        const uint8_t y = gameOverBootY;
         if (y < bootRestY) {
-            const uint8_t next = y + 2;
-            positionGameOverBoot(next);
+            const uint8_t next = y + 8;
+            const bool move = !(gameTick & 3);
+            if (move) positionGameOverBoot(next);
             setPWMChannelFreq(1, next < bootRestY ? 240 - 2 * (next - bootStartY) : 0);
-            if (next == bootRestY) {
+            if (move && next == bootRestY) {
                 drawGameOverWords(true, true);
                 gameTick = 0;
-            } else if (++gameTick == 5) {
+            } else if (++gameTick % 5 == 0) {
                 const uint8_t tile = screenRam[(roomTop + 7) * BYTES_PER_BUFFER_LINE + 10];
                 drawGameOverWords(!tile, tile);
-                gameTick = 0;
             }
         } else if (++gameTick == 250) {
             menuChoice = 0;

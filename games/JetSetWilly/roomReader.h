@@ -88,7 +88,7 @@ constexpr uint8_t wholeLayout = 255;
 
 // Slices 0–31 select a column. Slices 32–47 select a row.
 inline bool layout(Bits &bits, uint8_t *destination, uint8_t stride,
-                   const uint8_t *tiles, uint8_t background, uint8_t slice = wholeLayout) {
+                   uint8_t paletteBase, uint8_t slice = wholeLayout) {
     uint8_t width;
     if (!bits.read(3, width)) return false;
     ++width;
@@ -112,7 +112,7 @@ inline bool layout(Bits &bits, uint8_t *destination, uint8_t stride,
         const uint16_t next = position + uint16_t(lengthMinusOne) + 1;
         if (next > 512) return false;
         if (destination && sample < next) {
-            const uint8_t slot = type ? pgm_read_byte(tiles + type - 1) : background;
+            const uint8_t slot = paletteBase + type;
             do {
                 *destination = slot;
                 sample += step;
@@ -148,7 +148,7 @@ inline bool loadRoom(const uint8_t *bytes, uint16_t byteCount, const Length (&le
     const uint8_t *payload = bytes + start;
     const uint8_t *end = payload + length;
     detail::Bits bits{payload, end, 0, 0};
-    if (!detail::layout(bits, nullptr, 0, nullptr, 0) || bits.next == end) return false;
+    if (!detail::layout(bits, nullptr, 0, 0) || bits.next == end) return false;
 
     const uint8_t *title = bits.next;
     const uint8_t titleLength = (pgm_read_byte(title) >> 3) + 1;
@@ -165,7 +165,7 @@ inline bool loadRoom(const uint8_t *bytes, uint16_t byteCount, const Length (&le
     if (guardianBytes > 20 || (guardianBytes & 1)) return false;
 
     detail::Bits layoutBits{payload, title, 0, 0};
-    if (!detail::layout(layoutBits, destination, stride, tiles, background, slice)) return false;
+    if (!detail::layout(layoutBits, destination, stride, background, slice)) return false;
     if (view) *view = {title, tiles, guardians, uint8_t(guardianBytes / 2),
                        uint8_t(banks ? (pgm_read_byte(banks + (id >> 3)) >> (id & 7)) & 1
                                      : pgm_read_byte(tiles + 8) >> 7)};

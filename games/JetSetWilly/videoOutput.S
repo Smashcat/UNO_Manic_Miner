@@ -16,8 +16,6 @@
 
  */
 
-// Please note this is heavily modified for use with Jet Set Willy - not for general use in other games.
-
 #include "config.h"
 #include "engineDefs.h"
 
@@ -45,30 +43,69 @@
  * This is where the current scanline is rasterised to the display, and also where sprites are rendered to the linebuffer for the next scanline
  */
 
+; Flash-only rows. The UART consumes one byte every 16 CPU cycles.
+rasterFlashTiles:
+  MOVW R26, R24
+  LDI R25, 0x08
+  LDI R19, 31
+  .rept 4
+  RJMP .+0
+  .endr
+  NOP
+  LD R24, X+
+  MOVW R30, R22
+  ADD R30, R24
+  ADC R31, R1
+  LPM R20, Z
+  STS UDR0, R20
+  STS UCSR0B, R25
+  UNSUPPRESS
+  NOP
+  NOP
+  NOP
+1:
+  LD R24, X+
+  MOVW R30, R22
+  ADD R30, R24
+  ADC R31, R1
+  LPM R20, Z
+  STS UDR0, R20
+  RJMP .+0
+  NOP
+  DEC R19
+  BRNE 1b
+  STS UCSR0B, R1
+  LDS R20, displayLine
+  INC R20
+  STS displayLine, R20
+  RJMP calibrateRasterJitter
+
  .global renderScanline ; (*pScreenRam, *fontSlice)
  ;                          R25  R24     R23 R22
 
  renderScanline:
+  MOV R0, R20
 	; interrupt may jitter because of instructions taking 1, 2, 3 clock cycles
 	; (and maybe more if there are other interrupts)
 	; this hack synchronizes the CPU with the tcnt value
-	; only checking the low byte here because interrupt should always occur earlier than 240 counts (15 us)
+	; The calibrated minimum uses both bytes. The small delay from that
+	; minimum is computed modulo 256, including across the low-byte wrap.
   
   LDS R18,minTCNT
   LDS R20,tcnt
 
-	INC R18
-	CP R20, R18 ; compare tcnt with minTCNT+1
-	BRLO jitterFix1 ; extra cycle if tcnt was lower
+	SUB R20, R18
+	NOP
+	NOP
+	CPI R20, 1
+	BRLO jitterFix1
  
 jitterFix1:
-	INC R18
-	CP R20, R18 ; compare tcnt with minTCNT+2
+	CPI R20, 2
 	BRLO jitterFix2
  
 jitterFix2:
-	INC R18
-	CP R20, R18 ; compare tcnt with minTCNT+3
+	CPI R20, 3
 	BRLO jitterFix3
  
 jitterFix3:
@@ -76,6 +113,8 @@ jitterFix3:
 
   SUPPRESS  // Prevent UART initially sending a high signal to the output when its enabled by pulling the suppress pin low
 
+  SBRC R0, 0
+  RJMP rasterFlashTiles
   MOVW R26, R24 ; X = pScreenRam
   LDI R25, 0x08
 #if USE_MASK
@@ -93,7 +132,8 @@ jitterFix3:
   LD R24, X+ ; get character from screen ram // +2 =  2
   MOVW R30, R22 ; Z = fontSlice              // +1 =  3
   ADD R30, R24                               // +1 =  4
-  LPM R20, Z ; fetch 8 pixels                // +3 =  7
+  ADC R31, R1
+  LD R20, Z
   LDS R24,spriteLine ; get lineBuffer byte   // +2 =  9
   OR R20, R24 ; OR the lineBuffer            // +1 = 10
   AND R20,R18 ; Mask off X pixels, based on the current hScroll offset
@@ -122,7 +162,8 @@ jitterFix3:
 noSprite1:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 7
   ADD R30, R24                               // +1 = 8
-  LPM R24, Z ; fetch 8 pixels                // +3 = 11
+  ADC R31, R1
+  LD R24, Z
 
 uartByte1:
   PUSH R17                                   // +2 = 13     *
@@ -144,7 +185,8 @@ uartByte1:
 noSprite2:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte2:
   PUSH R16                                   // +2 = 14     *
@@ -166,7 +208,8 @@ uartByte2:
 noSprite3:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte3:
   LDS  R20,displayLine                       // +2 = 14 R20 now holds the current display line (0 - 8*31) +2                        *
@@ -188,7 +231,8 @@ uartByte3:
 noSprite4:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte4:
   MOV  R25,R20                               // *
@@ -211,7 +255,8 @@ uartByte4:
 noSprite5:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte5:
   STS  displayLine,R25                       // +2 = 14 Increment the display line and store for the next raster - no NOPs left!!!! *
@@ -233,7 +278,8 @@ uartByte5:
 noSprite6:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte6:
   PUSH R29                                   // +2 = 14    *
@@ -255,7 +301,8 @@ uartByte6:
 noSprite7:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 uartByte7:
   PUSH R28                                   // +2 = 14    *
   STS UDR0, R24 ; send them to the USART     // +2 = 16
@@ -276,7 +323,8 @@ uartByte7:
 noSprite8:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte8:
   LDI  R29,hi8(processedSprite+PROCESSED_SPRITE_OFFSET)              // +1 = 13 Load processed sprite data array address into Y register *
@@ -299,7 +347,8 @@ uartByte8:
 noSprite9:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte9:
   LD   R17,Y               // sprite Y position                                                        +2 *
@@ -321,7 +370,8 @@ uartByte9:
 noSprite10:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte10:
   MOV  R16,R20             // move current scanline into R16                                           +1 *
@@ -344,7 +394,8 @@ uartByte10:
 noSprite11:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte11:
   SBIW R28,PROCESSED_SPRITE_STRIDE                                   // Move back through processed Sprite array (200)                                +2 *
@@ -366,7 +417,8 @@ uartByte11:
 noSprite12:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte12:
   OUT EEDR,R16                                // +1 *
@@ -389,7 +441,8 @@ uartByte12:
 noSprite13:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte13:
   LD   R17,Y               // sprite Y position                                                        +2 *
@@ -411,7 +464,8 @@ uartByte13:
 noSprite14:
   MOVW R30, R22 ; Z = fontSlice              // +1 = 8
   ADD R30, R24                               // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte14:
   SUB  R16,R17             // Check if sprite Y position is below current scanline (scanlineY-spriteY) +1 *
@@ -434,7 +488,8 @@ uartByte14:
 noSprite15:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte15:
   SBIW R28,PROCESSED_SPRITE_STRIDE              // Move back through processed Sprite array (150)                                 +2 *
@@ -457,7 +512,8 @@ uartByte15:
 noSprite16:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte16:
   LD   R17,Y               // sprite Y position                                                        +2 *
@@ -479,7 +535,8 @@ uartByte16:
 noSprite17:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte17:
   MOV  R16,R20             // move current scanline into R16                                           +1 *
@@ -502,7 +559,8 @@ uartByte17:
 noSprite18:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte18:
   SBIW R28,PROCESSED_SPRITE_STRIDE              // Move back through processed Sprite array    (100)                             +2 *
@@ -524,7 +582,8 @@ uartByte18:
 noSprite19:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte19:
   OUT GPIOR2,R16            //                                                                          +1 *
@@ -547,7 +606,8 @@ uartByte19:
 noSprite20:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte20:
   LD   R17,Y               // sprite Y position                                                        +2 *
@@ -569,7 +629,8 @@ uartByte20:
 noSprite21:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte21:
   SUB  R16,R17             // Check if sprite Y position is below current scanline (scanlineY-spriteY) +1 *
@@ -592,7 +653,8 @@ uartByte21:
 noSprite22:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R24                                // +1 = 9
-  LPM R24, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R24, Z
 
 uartByte22:
   SBIW R28,PROCESSED_SPRITE_STRIDE              // Move back through processed Sprite array  (50)                               +2 *
@@ -613,7 +675,8 @@ uartByte22:
 noSprite23:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte23:
   LD   R17,Y               // sprite Y position                                                        +2 *
@@ -634,7 +697,8 @@ uartByte23:
 noSprite24:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte24:
   MOV  R24,R20             // move current scanline into R16                                           +1 *
@@ -656,7 +720,8 @@ uartByte24:
 noSprite25:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte25:
   SBIW R28,PROCESSED_SPRITE_STRIDE              // Move back through processed Sprite array  (0)                            +2 *
@@ -677,7 +742,8 @@ uartByte25:
 noSprite26:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte26:
   LD   R17,Y               // sprite Y position                                                        +2 *
@@ -698,7 +764,8 @@ uartByte26:
 noSprite27:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte27:
   MOV  R19,R20              // move current scanline into R19                                           +1 *
@@ -720,7 +787,8 @@ uartByte27:
 noSprite28:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte28:
   NOP
@@ -742,7 +810,8 @@ uartByte28:
 noSprite29:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte29:
   LDI  R17,hi8(spriteLine)                    // +1 = 13 Linebuffer address into R17:R16 register pair    *
@@ -764,7 +833,8 @@ uartByte29:
 noSprite30:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte30:
   LDS R25,hScrollEMask;                       // +2 = 14
@@ -785,7 +855,8 @@ uartByte30:
 noSprite31:
   MOVW R30, R22 ; Z = fontSlice               // +1 = 8
   ADD R30, R18                                // +1 = 9
-  LPM R18, Z ; fetch 8 pixels                 // +3 = 12
+  ADC R31, R1
+  LD R18, Z
 
 uartByte31:
   AND R18,R25                                 // +1 = 13 AND the end of line mask
@@ -826,6 +897,7 @@ uartByte31:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into X
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R19             ; Y now points to source position from processed sprite data  
   ADC  R29,R21
 
@@ -849,6 +921,7 @@ notOnLine0:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into Z
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R24             ; Y now points to source position from processed sprite data  
   ADC  R29,R21
 
@@ -873,6 +946,7 @@ notOnLine1:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into Z
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R18             ; Y now points to source position from processed sprite data  
   ADC  R29,R21
 
@@ -897,6 +971,7 @@ notOnLine2:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into Z
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R18             ; Y now points to source position from processed sprite data  
   ADC  R29,R21
 
@@ -921,6 +996,7 @@ notOnLine3:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into Z
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R18             ; Y now points to source position from processed sprite data  
   ADC  R29,R21
 
@@ -945,6 +1021,7 @@ notOnLine4:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into Z
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R18             ; Y now points to source position from processed sprite data  
   ADC  R29,R21
 
@@ -971,6 +1048,7 @@ notOnLine5:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into Z
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R18             ; Y now points to source position from processed sprite data  
   ADC  R29,R21
 
@@ -997,6 +1075,7 @@ notOnLine6:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into X
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R18             ; Y now points to source position from processed sprite data  
   ADC  R29,R21             ; Total of 14 clocks 
 
@@ -1024,6 +1103,7 @@ notOnLine7:
   LDD  R22,Y+1             ; sprite X position
   MOVW R26,R16             ; Load display line address into X reg
   ADD  R26,R22             ; Add X position along display line
+  ADC  R27,R21             ; carry into the line-buffer address
   ADD  R28,R18             ; Y now points to source position from processed sprite data  
   ADC  R29,R21
 
@@ -1039,7 +1119,6 @@ notOnLine8:
 
   // The list contains at most one dot per scanline, sorted by Y.
   // OR the baked byte after the ordinary sprites so crossings preserve both.
-  // Yes, the engine is ALWAYS checking to draw a rope, even on the title screen - but there is no rope active so it doesn't appear :)
   LDS  R30,ropeDotCursor
   LDS  R31,ropeDotCursor+1
   LD   R18,Z+
@@ -1051,27 +1130,31 @@ notOnLine8:
   STS  ropeDotCursor+1,R31
   MOVW R26,R16
   ADD  R26,R19
+  ADC  R27,R21             ; carry into the line-buffer address
   LD   R23,X
   OR   R22,R23
   ST   X,R22
 
 noRopeDot:
 
-  //if (tcnt < minTCNT) - jitter adjust
-  //      minTCNT = tcnt;
-  LDS  R18,minTCNT
-  LDS  R20,tcnt
-  CP   R20,R18
-  BRGE noTcntChange
-  STS minTCNT,R20
-
-noTcntChange:
   POP R28
   POP R29
   POP R16
   POP R17
 
-	RET
+calibrateRasterJitter:
+  ; Both raster paths learn the earliest interrupt arrival.
+  LDS R18,minTCNT
+  LDS R19,minTCNT+1
+  LDS R20,tcnt
+  LDS R21,tcnt+1
+  CP  R20,R18
+  CPC R21,R19
+  BRSH noTcntChange
+  STS minTCNT,R20
+  STS minTCNT+1,R21
+noTcntChange:
+  RET
 
 // Call only when EEPROM is ready and the raster is outside the active display.
 // AVR-GCC passes an 8-bit address in R24, a second byte argument in R22,

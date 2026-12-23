@@ -64,7 +64,7 @@ typedef enum DefType : uint8_t {
   DEFTYPE_MASK
 } DefType;
 
-extern "C" { void renderScanline(volatile uint8_t *pScreenRam, volatile const uint8_t *fontSlice); }
+extern "C" { void renderScanline(volatile uint8_t *pScreenRam, volatile const uint8_t *fontSlice, uint8_t fromFlash); }
 
 //#include <avr/iom328p.h>
 #ifndef PACMAN_CE_EXTERNAL_ASSETS
@@ -78,7 +78,7 @@ volatile uint8_t currentFrame=0;  // Increments every frame, automatically wraps
 volatile uint8_t lastFrame=0;
 volatile uint8_t displayLine=0;
 volatile uint8_t *pScreenRam;
-volatile uint8_t spriteLine[BYTES_PER_RASTER+3]__attribute__((aligned(64))) ={0};
+volatile uint8_t spriteLine[BYTES_PER_RASTER+3] ={0};
 volatile uint16_t tcnt;
 
 const uint8_t *spriteDefRef;  // ASM uses this pointer to the const sprite data array - this gives the possibility of bank switching sprites if there are more than 256 (unlikely as that is!)
@@ -99,6 +99,11 @@ uint8_t ocr1bReset=0;
 uint8_t screenRamRowTopReset=0;
 uint8_t screenRamRowBottomReset=0;
 uint8_t *pScreenRamBottomReset;
+constexpr uint8_t ramTileStride = 12;
+bool gameOverTilesOnly;
+uint8_t ramTiles[8][ramTileStride];
+inline bool gameplayRamRow(uint8_t row) { return row >= 3 && row < 19; }
+
 const uint8_t *currentTileData;
 // The video interrupt reads tiles from isrTileData. It is the same as currentTileData apart from the static strip at the bottom
 // of the screen (below the scrolling section), which can use its own tile bank - see selectBottomTileBank()
@@ -183,6 +188,7 @@ ISR(TIMER1_OVF_vect){
 ISR(TIMER1_COMPB_vect) {
 	static int8_t slice;
   static uint8_t screenRamRow;
+  static uint8_t fromFlash;
 	static uint8_t hSoff;
 	tcnt = TCNT1-hSoff; // capture timer to allow jitter correction - need to also offset the hScroll position, as it's added to the timer counter!
 
@@ -226,7 +232,7 @@ ISR(TIMER1_COMPB_vect) {
 #ifdef JSW_MOD_DATA
         isrTileData = tileData;
 #else
-        isrTileData = currentTileData;
+        isrTileData = gameOverTilesOnly ? gameOverTiles : &ramTiles[0][0];
 #endif
 #ifdef PACMAN_CE_FIXED_SCREEN
         rasterTitleLogo = titleLogoEnabled;
@@ -235,12 +241,13 @@ ISR(TIMER1_COMPB_vect) {
 #else
 		fontSlice = isrTileData+(slice*256); // point to slice before first (top) slice of font pixels (top pixel of each 10 is just RVS cap)
 #endif
+    fromFlash = true;
     displayLine=1;
     ropeDotCursor=ropeDots;
 
 	} else {
 
-		renderScanline(pScreenRam, fontSlice);
+		renderScanline(pScreenRam, fontSlice, fromFlash);
 
 #ifndef PACMAN_CE_FIXED_SCREEN
     if(displayLine==bottomLineCompare){ // Note that displayLine is incremented in the ASM routine...
@@ -293,13 +300,17 @@ ISR(TIMER1_COMPB_vect) {
         if (screenRamRow == titleLogoEndRow) {
             isrTileData = tileData;
             rasterTitleLogo = false;
+            fromFlash = true;
         } else if (screenRamRow == interfaceRows && !rasterTitleLogo) {
-            isrTileData = currentTileData;
+            isrTileData = gameOverTilesOnly ? gameOverTiles : &ramTiles[0][0];
+            fromFlash = gameOverTilesOnly;
         }
 #else
         if (screenRamRow == titleLogoEndRow) {
-            isrTileData = currentTileData;
+            isrTileData = gameOverTilesOnly ? gameOverTiles : &ramTiles[0][0];
+            fromFlash = gameOverTilesOnly;
             rasterTitleLogo = false;
+            fromFlash = true;
         }
 #endif
 #endif
@@ -319,7 +330,13 @@ ISR(TIMER1_COMPB_vect) {
 
 #ifdef PACMAN_CE_FIXED_SCREEN
         if (rasterTitleLogo) fontSlice += titleLogoStride;
-        else fontSlice += 256;
+        else fontSlice += gameplayRamRow(screenRamRow) ? (gameOverTilesOnly ? 32 : ramTileStride) : uiTileStride;
+        if (slice == 7 && screenRamRow == interfaceRows - 1 && !titleLogoEnabled && !gameOverTilesOnly) {
+            // The beam-raced sprite buffer is prepared one raster ahead.
+            // The last separator raster displays blank slot 7 and primes gameplay.
+            fontSlice = &ramTiles[0][7];
+            fromFlash = false;
+        }
 #else
         fontSlice += 256;
 #endif
@@ -614,16 +631,16 @@ void copyBackgroundToSprite(uint8_t spriteIX){
   uint8_t *p=screenRam+(BYTES_PER_BUFFER_LINE*firstRow)+sXb;
   uint8_t byteLine=(sY&0x07);
   uint8_t *d=processedSprite[spriteIX].sData;
-  const uint8_t *sp=(currentTileData+(256*byteLine));
+  const uint8_t *sp=(currentTileData+(uiTileStride*byteLine));
 
   for(uint8_t yLine=0;yLine<16;yLine++){
 
     // Add a row to the processedSprite planar data
-    *d=pgm_read_byte(sp+(*p));
-    *(d+16)=pgm_read_byte(sp+(*(p+1)));
+    *d=gameplayRamRow(firstRow) ? ramTiles[byteLine][*p] : pgm_read_byte(sp+*p);
+    *(d+16)=gameplayRamRow(firstRow) ? ramTiles[byteLine][p[1]] : pgm_read_byte(sp+p[1]);
     ++d;
 
-    sp+=256;
+    sp+=uiTileStride;
 
     if(++byteLine==8){
       byteLine=0;
@@ -833,7 +850,7 @@ void selectTileBank(uint8_t ix){
   #ifdef PACMAN_CE_FIXED_SCREEN
   titleLogoEnabled = false;
   #endif
-  currentTileData=tileData+(8*256*ix);
+  currentTileData=tileData;
   bottomTileData=currentTileData;     // (the bottom strip uses the same bank unless selectBottomTileBank() is called afterwards)
 }
 

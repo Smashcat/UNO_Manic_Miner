@@ -122,7 +122,7 @@ void prepareRopeDots() {
         for (uint8_t segment = 0; ; ++segment) {
             const uint8_t column = x >> 3;
             const uint8_t tile = screenRam[uint16_t(y >> 3) * BYTES_PER_BUFFER_LINE + column];
-            const uint8_t background = pgm_read_byte(currentTileData + uint16_t(y & 7) * 256 + tile);
+            const uint8_t background = ramTiles[y & 7][tile];
             *dot++ = {y, column, uint8_t(background | (0x80 >> (x & 7)))};
             if (segment == ropeSegments) break;
             const RopeStep step = ropeStep(segment);

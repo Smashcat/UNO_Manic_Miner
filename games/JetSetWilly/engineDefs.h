@@ -23,11 +23,11 @@
 // header pins, then use the defines beginning with "NES_" below. These are all on the B port (add 8 to each one to find its "D" number on the UNO board)
 #define USE_CONTROLLER          1
 
-// Currently the engine supports up to 9 16x16 sprites on screen at once. With up to 7 in any one line, which is, again, ideal for Manic Miner and Jet Set Willy.
+// Currently the engine supports up to 9 16x16 sprites on screen at once. With up to 7 in any one line, which is, again, ideal for Manic Miner.
 // Sprite 8 (the last one) is a special player sprite. It also does pixel-based collision detection with the other sprites and sets or clears the collision flag
 // each frame.
 #ifndef NUM_SPRITES
-#define NUM_SPRITES             9
+#define NUM_SPRITES             7
 #endif
 
 // Can be longer than the raster line if horizontal scrolling needs to be really fast. Just allows for move offscreen pixels to be written

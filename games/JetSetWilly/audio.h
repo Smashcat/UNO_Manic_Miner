@@ -5,7 +5,7 @@ struct TitleNote {
     uint8_t frames, lead, bass;
 };
 
-// Test tunes - not used in release - used to test audio playback only. The values are AVR timer TOPs at a /256 clock.
+// Authored test tunes. The values are AVR timer TOPs at a /256 clock.
 const TitleNote titleMusic[] PROGMEM = {
     {12, 59, 238}, {12, 70, 178}, {12, 53, 212}, {12, 70, 178},
     {12, 79, 238}, {12, 70, 189}, {24, 89, 212}, {8, 0, 0},

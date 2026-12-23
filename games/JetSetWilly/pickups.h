@@ -1,7 +1,5 @@
 #pragma once
 
-// Used for testing only
-
 constexpr uint16_t pickup(uint8_t room, uint8_t x, uint8_t y) {
     return (uint16_t(room) << 9) | (uint16_t(y) << 5) | x;
 }
