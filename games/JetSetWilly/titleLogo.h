@@ -1,7 +1,7 @@
 #ifndef JSW_TITLE_LOGO_H
 #define JSW_TITLE_LOGO_H
 
-// Supplied title logo, reduced to monochrome without tile substitutions.
+// Title logo, reduced to monochrome without the previous tile substitutions that were causing artifacts as I tried to keep it in 64 tiles!
 constexpr uint8_t titleLogoTopRow = 5;
 constexpr uint8_t titleLogoRows = 14;
 constexpr uint8_t titleLogoColumns = 24;

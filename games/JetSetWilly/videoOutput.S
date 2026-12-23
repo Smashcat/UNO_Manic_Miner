@@ -41,6 +41,11 @@
 
 /**
  * This is where the current scanline is rasterised to the display, and also where sprites are rendered to the linebuffer for the next scanline
+ * 
+ * We have 2 kernels in this game for rendering - one only renders tiles from flash for the regions where sprites never appear. The other renders
+ * only RAM tiles, sprites, the rope and handles EEPROM write updates in the background - this runs in the gameplay region during play, as there
+ * are never more than 9 unique tiles, and it allows smooth slide transitions and generally saves space with less tiledef banks. This means this
+ * version of the engine is pretty much only useful for this game though. Things the game doesn't need have been removed like pixel scrolling.
  */
 
 ; Flash-only rows. The UART consumes one byte every 16 CPU cycles.
@@ -1117,8 +1122,10 @@ notOnLine7:
 
 notOnLine8:
 
-  // The list contains at most one dot per scanline, sorted by Y.
-  // OR the baked byte after the ordinary sprites so crossings preserve both.
+  // The list of rope segments contains at most one dot per scanline, sorted by Y.
+  // OR the baked byte with sprite line after the ordinary sprites so crossings preserve both.
+  // Interestingly this means the rope could be drawn all the time during play, but it's invisible 
+  // most of the time :)
   LDS  R30,ropeDotCursor
   LDS  R31,ropeDotCursor+1
   LD   R18,Z+

@@ -1,5 +1,7 @@
 #pragma once
 
+// Pretty much all data is compressed, so there was a trade-off between data size, and code size needed to decode it.
+
 #include <stdint.h>
 #include <avr/pgmspace.h>
 

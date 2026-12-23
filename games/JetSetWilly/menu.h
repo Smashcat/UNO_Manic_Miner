@@ -27,6 +27,7 @@ void readMusicSetting() {
     musicOn = readSaveByte(musicAddress) != 0;
 }
 
+// If we change this layout the save data will be corrupt, so would need to clear it. Don't want to waste space on that though, so just hope for the best!
 void saveRun() {
     pendingSave.tag = modSaveTag;
     pendingSave.room = roomId;

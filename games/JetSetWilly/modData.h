@@ -1,3 +1,9 @@
+// This data is generated from the original ROM dump of the game. It's heavily compressed to fit into the much smaller amount of flash than the 
+// original game had available. The actual room definition data, with guardian movement, tiles to use, rope, conveyor and ramp etc, for all 61
+// rooms takes up around 4.5KB here :) Then the tile definition data and guardian graphics are optimised separarely with any duplicates removed.
+// Tunes are compressed, the rope swing data is compressed to a few 10s of bytes. The hardest part was ensuring Willy's movement and jump logic
+// matched the original so the rooms are all possible to clear. Something a lot of the official conversions failed at!
+
 #pragma once
 #include <stdint.h>
 #include <avr/pgmspace.h>

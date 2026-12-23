@@ -1,5 +1,9 @@
 #pragma once
 
+// The rope was tricky to add to a tile+sprite engine! It's actually rendered every frame as a list of up to 32 1-pixel sprites, 
+// added to the sprite line data if a dot from the rope appears on that line. The engine is fast enough to draw all 9 sprites on
+// the same line, along with the rope dot, with around 20-30 cycles left during the scanline! I could have drawn 2 ropes!
+
 constexpr uint8_t ropeEntity = 254;
 constexpr uint8_t ropeHeightEntity = 253;
 constexpr uint8_t ropeArrowEntity = 252;

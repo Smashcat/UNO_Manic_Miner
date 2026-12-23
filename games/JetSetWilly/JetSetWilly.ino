@@ -1,6 +1,10 @@
-// Make sure that you check Tools->JSW Build is set to "Optimize for size"
-// You can use cheats from the config.h defines, and select between buttons and NES controller input in the engineDefs.h file
-// Have fun!
+/* 
+ * Make sure that you check Tools->JSW Build is set to "Optimize for size" or it won't fit!
+ * You can use cheats from the config.h defines, and select between buttons and NES controller input in the engineDefs.h file
+ *
+ * Currently 400 bytes free!!!
+ * Have fun!
+ */
 
 #include "config.h"
 #ifdef JSW_MOD_DATA

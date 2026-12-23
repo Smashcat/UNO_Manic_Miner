@@ -4,6 +4,7 @@ constexpr uint16_t pickup(uint8_t room, uint8_t x, uint8_t y) {
     return (uint16_t(room) << 9) | (uint16_t(y) << 5) | x;
 }
 
+// Dummy data, used only for testing
 // Each table index is a permanent pickup ID. Rooms 11–60 exercise the full
 // room-ID range without adding layouts to the synthetic sketch.
 const uint16_t itemLocations[] PROGMEM = {
