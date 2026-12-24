@@ -47,6 +47,6 @@ void loop() {
     waitFrame();
     readInput();
     updateGame();
-    processFrame();
+    if (!gameOverSprites) processFrame();
 #endif
 }

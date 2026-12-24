@@ -29,11 +29,10 @@ uint8_t readPackedNote(const uint8_t *notes, const uint8_t *palette, uint8_t ind
 
 void updateTitleMusic() {
 #ifdef JSW_MOD_DATA
-    if (!musicOn) return;
 #ifdef modTitleMusicPacked
-    const uint8_t lead = readPackedNote(modTitleMusic, modTitleMusicPalette, titleNote);
+    const uint8_t lead = musicOn ? readPackedNote(modTitleMusic, modTitleMusicPalette, titleNote) : 0;
 #else
-    const uint8_t lead = pgm_read_byte(modTitleMusic + titleNote);
+    const uint8_t lead = musicOn ? pgm_read_byte(modTitleMusic + titleNote) : 0;
 #endif
     if (!titleFrames) {
         titleFrames = 16;

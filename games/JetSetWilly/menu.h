@@ -14,6 +14,13 @@ struct SaveState {
 static_assert(saveAddress + sizeof(SaveState) <= 256, "Save record must stay in EEPROM page zero");
 uint8_t menuChoice;
 bool paused;
+bool titleInputLocked;
+#ifdef JSW_DEMO_ROUTE_LENGTH
+uint8_t demoRouteStep;
+#else
+uint8_t previousDemoRoom;
+uint8_t demoRandom = 0xa5;
+#endif
 constexpr uint8_t menuStatusRow = livesRow + 3;
 SaveState pendingSave;
 uint8_t saveStep, savedFrames;
@@ -88,10 +95,7 @@ void drawMenu() {
         const uint8_t width = (pgm_read_byte(label) >> 3) + 1;
         label = drawPackedText(start, label);
         if (option != menuChoice) continue;
-        for (uint8_t *column = start; column != start + width; ++column) {
-            column[-32] = uiLineAbove;
-            column[64] = uiLineBelow;
-        }
+        drawCursorBox(start, width);
     }
 }
 
@@ -107,14 +111,60 @@ void resumeRun() {
     placeActors();
 }
 
-void drawTitleWalkStrip(uint8_t *strip, uint8_t first) {
-    const uint8_t second = first ^ 1;
-    for (uint8_t column = 0; column < BYTES_PER_RASTER; column += 2) {
-        strip[column] = first;
-        strip[column + 1] = second;
-        strip[BYTES_PER_BUFFER_LINE + column] = first + 2;
-        strip[BYTES_PER_BUFFER_LINE + column + 1] = second + 2;
+void drawTitleWalkStrip(uint8_t *strip, uint8_t first, uint8_t width) {
+    while (width--) {
+        strip[0] = first;
+        strip[BYTES_PER_BUFFER_LINE] = first + 2;
+        first ^= 1;
+        ++strip;
     }
+}
+
+void drawWalkingWillys(uint8_t *right, uint8_t *left, uint8_t width) {
+    const uint8_t phase = gameTick >> 2;
+    const uint8_t reverse = -phase;
+    drawTitleWalkStrip(right, uiWillyTiles + 4 * (phase & 3) + ((phase >> 2) & 1), width);
+    const uint8_t firstLeft = uiWillyTiles + 16 + 4 * (reverse & 3) + ((reverse >> 2) & 1);
+    drawTitleWalkStrip(left, firstLeft ^ (width & 1), width);
+}
+
+void drawDemoWalk() {
+    uint8_t *line = screenRam + demoRow * 32;
+    drawWalkingWillys(line + 19, line, 13);
+}
+
+void advanceDemoRoom() {
+#ifdef JSW_DEMO_ROUTE_LENGTH
+#ifndef JSW_DEMO_ROUTE_LOOP
+    if (demoRouteStep == JSW_DEMO_ROUTE_LENGTH) {
+        demoRouteStep = 0;
+        enterRoom(startRoomId, 0, maxY);
+        return;
+    }
+#endif
+    const uint8_t step = demoRouteStep++;
+#ifdef JSW_DEMO_ROUTE_LOOP
+    if (demoRouteStep == JSW_DEMO_ROUTE_LENGTH) demoRouteStep = 0;
+#endif
+    const uint8_t packed = pgm_read_byte(modDemoRoute + (step >> 2));
+    const uint8_t fallback = (packed >> (2 * (step & 3))) & 3;
+    const uint8_t target = activeRoom.exitRoom(fallback);
+#else
+    demoRandom = (demoRandom >> 1) ^ (demoRandom & 1 ? 0xb8 : 0);
+    uint8_t direction = demoRandom & 3;
+    uint8_t fallback = 4;
+    for (uint8_t i = 0; i < 4; ++i, direction = (direction + 1) & 3) {
+        const uint8_t target = activeRoom.exitRoom(direction);
+        if (target >= roomRecordCount || target == roomId) continue;
+        fallback = direction;
+        if (target != previousDemoRoom) break;
+    }
+    if (fallback == 4) return;
+    const uint8_t target = activeRoom.exitRoom(fallback);
+    previousDemoRoom = roomId;
+#endif
+    slideRoom(fallback, target);
+    if (NOTHING_PRESSED) enterRoom(target, 0, maxY);
 }
 
 bool handleMenu() {
@@ -135,6 +185,49 @@ bool handleMenu() {
         drawMenu();
         return true;
     }
+    if (onTitle) {
+        if (!titleLogoEnabled) {
+            tickDemoMusic();
+            if (NOTHING_PRESSED) {
+                if (!(gameTick & 1)) {
+                    advanceRoomActors();
+                    placeActors(true);
+                }
+                updateRoom();
+                // Follow the tune's phrases again from note one after a wrap.
+                // Very short custom loops still change rooms every 12 notes played.
+                if (modTitleMusicLength <= 12 ? gameTick == 12 * 16 :
+                    !titleFrames && (titleNote || modTitleMusicLength % 12 == 0) &&
+                    titleNote % 12 == 0) {
+                    if (modTitleMusicLength <= 12) gameTick = 0;
+                    advanceDemoRoom();
+                }
+            }
+            if (!NOTHING_PRESSED) {
+                titleInputLocked = true;
+                showTitle(false);
+            }
+            return true;
+        }
+        updateTitleMusic();
+        if (titleInputLocked) {
+            titleInputLocked = !NOTHING_PRESSED;
+            keyState.changed = 0;
+        }
+        if (NOTHING_PRESSED && !titleNote && !titleFrames) {
+#ifdef JSW_DEMO_ROUTE_LENGTH
+            demoRouteStep = 0;
+#else
+            previousDemoRoom = 255;
+#endif
+            newGame();
+            resetSprite(playerSlot);
+            toggleDemoLabel();
+            drawCursorBox(screenRam + demoRow * 32 + 14, 4);
+            drawDemoWalk();
+            return true;
+        }
+    }
     if (savedFrames && !--savedFrames) clearSaveStatus();
     if (PRESSED_RIGHT) menuChoice = menuChoice == 2 ? 0 : menuChoice + 1;
     if (PRESSED_LEFT) menuChoice = menuChoice == 0 ? 2 : menuChoice - 1;
@@ -142,13 +235,8 @@ bool handleMenu() {
         ++gameTick;
         // Match gameplay's two-pixel step every four video frames.
         // Swap tile columns after each four-pose cycle to wrap at the edges.
-        const uint8_t phase = gameTick >> 2;
-        const uint8_t reverse = -phase;
-        drawTitleWalkStrip(screenRam + titleWalkRow * BYTES_PER_BUFFER_LINE,
-                           uiWillyTiles + 4 * (phase & 3) + ((phase >> 2) & 1));
-        drawTitleWalkStrip(screenRam + titleLowerWalkRow * BYTES_PER_BUFFER_LINE,
-                           uiWillyTiles + 16 + 4 * (reverse & 3) + ((reverse >> 2) & 1));
-        updateTitleMusic();
+        drawWalkingWillys(screenRam + titleWalkRow * BYTES_PER_BUFFER_LINE,
+                         screenRam + titleLowerWalkRow * BYTES_PER_BUFFER_LINE, BYTES_PER_RASTER);
     }
     drawMenu();
     if (paused && (PRESSED_B || PRESSED_OPTION)) resumeRun();

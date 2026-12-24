@@ -84,7 +84,7 @@ constexpr uint8_t deadlineHour = 12;
 constexpr uint8_t bootStartY = (roomTop + 2) * 8;
 constexpr uint8_t bootRestY = 15 * 8;
 constexpr uint8_t bootX = 15 * 8;
-uint8_t gameOverBootY;
+constexpr uint8_t bootSlot = 2;
 constexpr uint8_t bedEndX = 6 * 8;
 constexpr uint8_t bedStandingY = 11 * 8;
 constexpr uint8_t toiletX = 28 * 8;
@@ -129,7 +129,11 @@ uint8_t nextRoomPickup(uint8_t &id, uint16_t &cell) {
 }
 
 void copyRoomPattern(uint8_t slot, uint8_t bank, uint8_t pattern) {
-    const uint8_t *source = (bank ? roomPatterns1 : roomPatterns0) + uint16_t(pattern) * 8;
+    const uint8_t *patterns = roomPatterns0;
+#ifdef JSW_SECOND_PATTERN_POOL
+    if (bank) patterns = roomPatterns1;
+#endif
+    const uint8_t *source = patterns + uint16_t(pattern) * 8;
     for (uint8_t row = 0; row < 8; ++row) ramTiles[row][slot] = pgm_read_byte(source++);
 }
 
@@ -265,6 +269,35 @@ void drawLives() {
     }
 }
 
+void drawCursorBox(uint8_t *start, uint8_t width) {
+    uint8_t *const top = start - 32;
+    uint8_t *const bottom = start + 64;
+    memset(top, uiCursorTiles + 1, width);
+    memset(bottom, uiCursorTiles + 5, width);
+    top[-1] = uiCursorTiles;
+    top[width] = uiCursorTiles + 2;
+    start[-1] = start[31] = start[width] = start[32 + width] = uiCursorTiles + 3;
+    bottom[-1] = uiCursorTiles + 4;
+    bottom[width] = uiCursorTiles + 6;
+}
+
+constexpr uint8_t demoRow = CHARACTER_ROWS - 3;
+void drawDemoWalk();
+
+void toggleDemoLabel() {
+    uint8_t *tile = screenRam + demoRow * 32 + 14;
+    drawPackedText(tile, *tile ? uiTextBlankWord : uiTextDemo);
+}
+
+void tickDemoMusic() {
+    updateTitleMusic();
+    if (++livesFrames == 3 * 16) {
+        livesFrames = 0;
+        toggleDemoLabel();
+    }
+    if (!(gameTick & 3)) drawDemoWalk();
+}
+
 void tickHud() {
     if (++clockFrames == 60 * 50) {
         clockFrames = 0;
@@ -288,7 +321,7 @@ void drawRoomTitle() {
     memset(line - 32, 0, 128);
     drawPackedText(line + (32 - activeRoom.titleLength()) / 2, activeRoom.title);
     drawHudStats();
-    drawLives();
+    if (!onTitle) drawLives();
 #else
     const uint8_t first = pgm_read_byte(activeRoom.title);
     const uint8_t length = (first >> 3) + 1;
@@ -327,11 +360,10 @@ bool enterRoom(uint8_t id, uint8_t x, uint8_t y) {
 #endif
         return false;
     }
-    gameOverTilesOnly = false;
+    titleLogoEnabled = gameOverSprites = false;
     loadTerrainPatterns(id, activeRoom, 0);
     copyRoomPattern(pickupSlot, activeRoom.tileBank, pgm_read_byte(activeRoom.tiles + 3));
     roomId = id;
-    selectTileBank(activeRoom.tileBank);
     drawRoomTitle();
     playerX = roomEntryX = x;
     playerY = roomEntryY = y;
@@ -353,7 +385,7 @@ bool enterRoom(uint8_t id, uint8_t x, uint8_t y) {
 #ifdef JSW_MOD_DATA
 void slideRoom(uint8_t direction, uint8_t target) {
     const bool vertical = direction & 2;
-    if (vertical) {
+    if (vertical && !onTitle) {
         airTone = 0;
         setPWMChannelFreq(1, 0);
     }
@@ -373,8 +405,14 @@ void slideRoom(uint8_t direction, uint8_t target) {
         const uint8_t slice = (positive ? steps - 1 - step : step) + (vertical ? 32 : 0);
         if (!loadRoomTerrain(target, edge, slice, incoming)) return;
         if (!step) loadTerrainPatterns(target, incoming, 8);
-        updateGameMusic(startingLives - lives);
+        if (!onTitle) updateGameMusic(startingLives - lives);
         waitFrame();
+        if (onTitle) {
+            tickDemoMusic();
+            ++gameTick;
+            readInput();
+            if (!NOTHING_PRESSED) return;
+        }
     }
 }
 #endif
@@ -433,17 +471,15 @@ void drawTitleText(uint8_t *tile, const char *text) {
 }
 #endif
 
-void showTitle() {
+void showTitle(bool restartMusic = true) {
     onTitle = true;
+    gameOverSprites = false;
 #ifdef JSW_MOD_DATA
-    selectTileBank(0);
     ropeLines = 0;
-    titleNote = titleFrames = 0;
-    setPWMChannelFreq(0, 0);
-    setPWMChannelFreq(1, 0);
-    setPWMChannelBaseSetting(1, FREQ1024);
-#else
-    selectTileBank(0);
+    if (restartMusic) {
+        titleNote = titleFrames = 0;
+        setPWMChannelBaseSetting(1, FREQ1024);
+    }
 #endif
     clearTileMap(0);
     resetSprites();
@@ -475,38 +511,66 @@ void showTitle() {
 #ifdef JSW_MOD_DATA
 void placeActors(bool advance);
 
-void drawGameOverPair(uint8_t y, uint8_t tile) {
-    uint8_t *line = screenRam + uint16_t(y >> 3) * BYTES_PER_BUFFER_LINE + (bootX >> 3);
-    line[0] = tile;
-    line[1] = tile + 1;
-}
+constexpr uint8_t gameOverTextY = (roomTop + 7) * 8;
+constexpr uint8_t legSlot = 1;
 
-void positionGameOverBoot(uint8_t y) {
-    drawGameOverPair(y - 16, 17);
-    drawGameOverPair(y - 8, 17);
-    drawGameOverPair(y, 19);
-    drawGameOverPair(y + 8, 21);
-    gameOverBootY = y;
+void drawGameOverLegRow(uint8_t row) {
+    uint8_t *tile = screenRam + uint16_t(row) * 32 + (bootX >> 3);
+    tile[0] = legSlot;
+    tile[1] = legSlot + 1;
 }
 
 void drawGameOverWords(bool showGame, bool showOver) {
-    uint8_t *message = screenRam + (roomTop + 7) * BYTES_PER_BUFFER_LINE + 10;
-    for (uint8_t column = 0; column < 4; ++column) {
-        message[column] = showGame ? 1 + 2 * column : 0;
-        message[column + 32] = showGame ? 2 + 2 * column : 0;
-        message[column + 8] = showOver ? 9 + 2 * column : 0;
-        message[column + 40] = showOver ? 10 + 2 * column : 0;
+    for (uint8_t i = 0; i < 4; ++i) {
+        processedSprite[3 + i].xByte = (i < 2 ? showGame : showOver)
+            ? 10 + 2 * i + (i >= 2 ? 4 : 0) : 32;
+    }
+}
+
+void positionGameOverBoot(uint8_t y) {
+    drawGameOverLegRow(y >> 3);
+    spriteData[bootSlot].y = y;
+    processedSprite[bootSlot].yLine = y;
+    if (y + 16 > bootRestY) {
+        const uint8_t hidden = y + 16 - bootRestY;
+        memset(processedSprite[1].sData, 0, hidden);
+        memset(processedSprite[1].sData + 16, 0, hidden);
     }
 }
 
 void showGameOver() {
-    gameOverTilesOnly = true;
+    gameOverSprites = true;
+    ropeLines = 0;
     resetSprites();
+    memset(roomTiles(), 0, roomHeight * 32);
+    for (auto &slice : ramTiles) {
+        slice[0] = 0;
+        slice[legSlot] = modLegLeft;
+        slice[legSlot + 1] = modLegRight;
+    }
+    drawGameOverLegRow(roomTop);
+    drawGameOverLegRow(roomTop + 1);
+    setSpriteDef(0, modBarrelSprite, noMask);
+    setSpritePos(0, bootX, bootRestY + 16);
+    setSpriteDef(1, 0, noMask);
+    setSpritePos(1, bootX, bootRestY);
+    setSpriteDef(bootSlot, modBootSprite, noMask);
+    setSpritePos(bootSlot, bootX, bootStartY);
+    prepareRopeDots();
+    processSprites();
+    const char *letters = PSTR("GAMEOVER");
+    for (uint8_t i = 0; i < 4; ++i) {
+        ProcessedSprite &sprite = processedSprite[3 + i];
+        sprite.yLine = gameOverTextY;
+        for (uint8_t column = 0; column < 2; ++column) {
+            const uint8_t tile = 2 * (pgm_read_byte(letters++) - 'A' + 1);
+            for (uint8_t y = 0; y < 16; ++y) {
+                sprite.sData[column * 16 + y] =
+                    pgm_read_byte(tileData + uint16_t(y & 7) * uiTileStride + tile + (y >> 3));
+            }
+        }
+    }
     drawGameOverWords(true, false);
-    drawGameOverPair(bootRestY + 16, 23);
-    drawGameOverPair(bootRestY + 24, 25);
-    drawGameOverPair(bootRestY, 27);
-    drawGameOverPair(bootRestY + 8, 29);
     positionGameOverBoot(bootStartY);
     gameTick = 0;
     setPWMChannelFreq(0, 0);
@@ -852,7 +916,7 @@ void movePlayer(int8_t horizontal, bool jump) {
         const uint8_t diagonal = slopeOffset(playerX);
         if (offset >= diagonal) {
             rampMode = throughRamp;
-            if (offset == diagonal) {
+            if (offset == diagonal && rampTop(rampFootX(playerX)) == ((playerY + 16) & 0xf8)) {
                 playerY &= 0xf8;
                 rampMode = onSlope;
             }
@@ -1069,7 +1133,7 @@ void placeActors(bool advance = false) {
         setSpriteDef(slot, modToiletGraphic + pair + ((gameTick >> 4) & 1), noMask);
         setSpritePos(slot, toiletX, roomTop * 8 + toiletY);
     }
-    if (endingState == atToilet) {
+    if (onTitle || endingState == atToilet) {
         resetSprite(playerSlot);
         return;
     }
@@ -1078,14 +1142,24 @@ void placeActors(bool advance = false) {
     setSpritePos(playerSlot, playerTileX(playerX), roomTop * 8 + drawnPlayerY());
 }
 
-void updateActors() {
-    const uint8_t startRoom = roomId;
+void advanceRoomActors() {
     if (ropeLines) {
         advanceRope();
 #ifdef JSW_MOD_DATA
         if (++ropeGameTick == 2 * ropeHalfSwingTicks) ropeGameTick = 0;
 #endif
     }
+    if (activeRoom.guardianCount) advanceArrows();
+}
+
+void updateRoom() {
+    ++gameTick;
+    animateRoomTiles();
+}
+
+void updateActors() {
+    const uint8_t startRoom = roomId;
+    advanceRoomActors();
 #ifdef JSW_MOD_DATA
     const bool moveWilly = !(gameTick & 2);
 #ifdef JSW_ENDING_ROUTE
@@ -1122,7 +1196,6 @@ void updateActors() {
                 gameTick = 0;
             }
         }
-        if (activeRoom.guardianCount) advanceArrows();
         placeActors(roomId == startRoom);
         return;
     }
@@ -1131,7 +1204,6 @@ void updateActors() {
     constexpr bool moveWilly = true;
 #endif
     const int8_t horizontal = int8_t(PRESSING_RIGHT) - int8_t(PRESSING_LEFT);
-    if (activeRoom.guardianCount) advanceArrows();
     if (ropeGrip != noGrip) {
         if (moveWilly) moveOnRope(horizontal, PRESSING_A);
         else placeRopeRider();
@@ -1206,18 +1278,17 @@ void updateGame() {
         return;
     }
     if (!lives) {
-        const uint8_t y = gameOverBootY;
+        const uint8_t y = spriteData[bootSlot].y;
         if (y < bootRestY) {
-            const uint8_t next = y + 8;
-            const bool move = !(gameTick & 3);
-            if (move) positionGameOverBoot(next);
+            const uint8_t next = y + 2;
+            positionGameOverBoot(next);
             setPWMChannelFreq(1, next < bootRestY ? 240 - 2 * (next - bootStartY) : 0);
-            if (move && next == bootRestY) {
+            if (next == bootRestY) {
                 drawGameOverWords(true, true);
                 gameTick = 0;
             } else if (++gameTick % 5 == 0) {
-                const uint8_t tile = screenRam[(roomTop + 7) * BYTES_PER_BUFFER_LINE + 10];
-                drawGameOverWords(!tile, tile);
+                const bool gameVisible = processedSprite[3].xByte != 32;
+                drawGameOverWords(!gameVisible, gameVisible);
             }
         } else if (++gameTick == 250) {
             menuChoice = 0;
@@ -1254,6 +1325,5 @@ void updateGame() {
 
     if (effectTicks) --effectTicks;
     if (arrowWarningFrames) --arrowWarningFrames;
-    ++gameTick;
-    animateRoomTiles();
+    updateRoom();
 }

@@ -44,11 +44,10 @@ const uint8_t tileData[] __attribute__((aligned(256))) PROGMEM = {
     PLANE(7, 0x00, 0xff, 0xff, 0x00, 0x00, 0xd0, 0x0b, BELT_STATIC(0x00)),
 };
 #endif
-constexpr uint8_t uiTileStride = 128;
 constexpr uint8_t hudLetter = 216;
 constexpr uint8_t hudDigit = hudLetter + 26;
 constexpr uint8_t hudPunctuation = hudDigit + 10;
-static_assert(sizeof(tileData) == 8 * uiTileStride, "Expected one 128-tile UI bank");
+static_assert(sizeof(tileData) == 8 * uiTileStride, "UI tile bank must contain eight scanline slices");
 #undef PLANE
 #undef BELT_STATIC
 #undef BELT_PHASES

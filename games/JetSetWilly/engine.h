@@ -100,7 +100,7 @@ uint8_t screenRamRowTopReset=0;
 uint8_t screenRamRowBottomReset=0;
 uint8_t *pScreenRamBottomReset;
 constexpr uint8_t ramTileStride = 12;
-bool gameOverTilesOnly;
+bool gameOverSprites;
 uint8_t ramTiles[8][ramTileStride];
 inline bool gameplayRamRow(uint8_t row) { return row >= 3 && row < 19; }
 
@@ -232,7 +232,7 @@ ISR(TIMER1_COMPB_vect) {
 #ifdef JSW_MOD_DATA
         isrTileData = tileData;
 #else
-        isrTileData = gameOverTilesOnly ? gameOverTiles : &ramTiles[0][0];
+        isrTileData = &ramTiles[0][0];
 #endif
 #ifdef PACMAN_CE_FIXED_SCREEN
         rasterTitleLogo = titleLogoEnabled;
@@ -302,13 +302,13 @@ ISR(TIMER1_COMPB_vect) {
             rasterTitleLogo = false;
             fromFlash = true;
         } else if (screenRamRow == interfaceRows && !rasterTitleLogo) {
-            isrTileData = gameOverTilesOnly ? gameOverTiles : &ramTiles[0][0];
-            fromFlash = gameOverTilesOnly;
+            isrTileData = &ramTiles[0][0];
+            fromFlash = false;
         }
 #else
         if (screenRamRow == titleLogoEndRow) {
-            isrTileData = gameOverTilesOnly ? gameOverTiles : &ramTiles[0][0];
-            fromFlash = gameOverTilesOnly;
+            isrTileData = &ramTiles[0][0];
+            fromFlash = false;
             rasterTitleLogo = false;
             fromFlash = true;
         }
@@ -330,8 +330,8 @@ ISR(TIMER1_COMPB_vect) {
 
 #ifdef PACMAN_CE_FIXED_SCREEN
         if (rasterTitleLogo) fontSlice += titleLogoStride;
-        else fontSlice += gameplayRamRow(screenRamRow) ? (gameOverTilesOnly ? 32 : ramTileStride) : uiTileStride;
-        if (slice == 7 && screenRamRow == interfaceRows - 1 && !titleLogoEnabled && !gameOverTilesOnly) {
+        else fontSlice += gameplayRamRow(screenRamRow) ? ramTileStride : uiTileStride;
+        if (slice == 7 && screenRamRow == interfaceRows - 1 && !titleLogoEnabled) {
             // The beam-raced sprite buffer is prepared one raster ahead.
             // The last separator raster displays blank slot 7 and primes gameplay.
             fontSlice = &ramTiles[0][7];
@@ -631,7 +631,7 @@ void copyBackgroundToSprite(uint8_t spriteIX){
   uint8_t *p=screenRam+(BYTES_PER_BUFFER_LINE*firstRow)+sXb;
   uint8_t byteLine=(sY&0x07);
   uint8_t *d=processedSprite[spriteIX].sData;
-  const uint8_t *sp=(currentTileData+(uiTileStride*byteLine));
+  const uint8_t *sp=tileData+(uiTileStride*byteLine);
 
   for(uint8_t yLine=0;yLine<16;yLine++){
 
@@ -644,7 +644,7 @@ void copyBackgroundToSprite(uint8_t spriteIX){
 
     if(++byteLine==8){
       byteLine=0;
-      sp=currentTileData;
+      sp=tileData;
       if(++firstRow>(CHARACTER_ROWS-1)){
         firstRow=0;
         p=screenRam+(BYTES_PER_BUFFER_LINE*(bottomSectionRows+topSectionRows))+sXb;
